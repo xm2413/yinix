@@ -7,7 +7,7 @@
 #include <readline/readline.h>
 #include <readline/history.h>
 
-Shell::Shell() : syncMgr(procMgr) {
+Shell::Shell() : syncMgr(procMgr), devMgr(procMgr) {
     // 持久化文件固定放在 ~/osProj/data/yinix_fs.dat。
     // 这样路径稳定，不依赖启动目录。
     const char* home = std::getenv("HOME");
@@ -44,19 +44,21 @@ void Shell::printHelp() {
         "  block  <pid>            阻塞进程\n"
         "  wake   <pid>            唤醒进程\n"
         "  run                     调度一次（时间片轮转 tick）\n"
+        "  sched [rr|priority]     查看/切换调度算法\n"
         "\n[内存管理]\n"
         "  memmap                  显示内存布局\n"
         "  malloc <size> [pid]     分配内存（可绑定进程）\n"
         "  mfree  <addr>           释放内存\n"
+        "  pagetable <pid>         查看指定进程的简化页表\n"
         "\n[文件系统]\n"
         "  pwd                     显示当前路径\n"
-        "  ls                      列出当前目录\n"
-        "  cd     <path>           切换目录（支持 .. 和 /）\n"
-        "  mkdir  <name>           创建目录\n"
-        "  touch  <name>           创建空文件\n"
-        "  write  <name> <内容>    写入文件内容\n"
-        "  cat    <name>           读取文件内容\n"
-        "  rm     <name>           删除文件或目录\n"
+        "  ls     [path]           列出目录（支持绝对/相对路径）\n"
+        "  cd     <path>           切换目录（支持多级绝对/相对路径）\n"
+        "  mkdir  <path>           创建目录\n"
+        "  touch  <path>           创建空文件\n"
+        "  write  <path> <内容>    写入文件内容\n"
+        "  cat    <path>           读取文件内容\n"
+        "  rm     <path>           删除文件或目录\n"
         "\n[设备管理]\n"
         "  devices                 列出所有设备\n"
         "  alloc  <设备名> <pid>   分配设备给进程\n"
@@ -95,6 +97,12 @@ void Shell::handleProc(const std::vector<std::string>& args) {
         procMgr.wakeProcess(std::stoi(args[1]));
     } else if (cmd == "run") {
         procMgr.tick();
+    } else if (cmd == "sched") {
+        if (args.size() == 1) {
+            std::cout << "当前调度算法: " << procMgr.getSchedulePolicy() << "\n";
+            return;
+        }
+        procMgr.setSchedulePolicy(args[1]);
     }
 }
 
@@ -111,6 +119,9 @@ void Shell::handleMem(const std::vector<std::string>& args) {
     } else if (cmd == "mfree") {
         if (args.size() < 2) { std::cout << "用法: mfree <addr>\n"; return; }
         memMgr.release(std::stoi(args[1]));
+    } else if (cmd == "pagetable") {
+        if (args.size() < 2) { std::cout << "用法: pagetable <pid>\n"; return; }
+        memMgr.printPageTable(std::stoi(args[1]));
     }
 }
 
@@ -120,7 +131,8 @@ void Shell::handleFS(const std::vector<std::string>& args) {
     if (cmd == "pwd") {
         fs.pwd();
     } else if (cmd == "ls") {
-        fs.ls();
+        if (args.size() >= 2) fs.ls(args[1]);
+        else fs.ls();
     } else if (cmd == "cd") {
         if (args.size() < 2) { std::cout << "用法: cd <path>\n"; return; }
         fs.cd(args[1]);
@@ -176,13 +188,15 @@ void Shell::dispatch(const std::vector<std::string>& args) {
 
     // 进程管理。
     if (cmd == "ps"     || cmd == "create" || cmd == "kill" ||
-        cmd == "block"  || cmd == "wake"   || cmd == "run") {
+        cmd == "block"  || cmd == "wake"   || cmd == "run" ||
+        cmd == "sched") {
         try { handleProc(args); } catch (...) { std::cout << "参数错误\n"; }
         return;
     }
 
     // 内存管理。
-    if (cmd == "memmap" || cmd == "malloc" || cmd == "mfree") {
+    if (cmd == "memmap" || cmd == "malloc" || cmd == "mfree" ||
+        cmd == "pagetable") {
         try { handleMem(args); } catch (...) { std::cout << "参数错误\n"; }
         return;
     }

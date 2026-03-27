@@ -17,7 +17,7 @@ public:
     void run();
 
 private:
-    // 核心模块管理器（声明顺序即初始化顺序：syncMgr 需引用 procMgr，须在其后）。
+    // 核心模块管理器（声明顺序即初始化顺序：syncMgr / devMgr 需引用 procMgr）。
     ProcessManager procMgr;
     SyncManager    syncMgr;  // 同步/互斥管理器
     MemoryManager  memMgr;

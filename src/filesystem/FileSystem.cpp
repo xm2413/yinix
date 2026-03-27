@@ -121,6 +121,44 @@ FSNode* FileSystem::findChild(FSNode* dir, const std::string& name) {
     return nullptr;
 }
 
+FSNode* FileSystem::resolveNode(const std::string& path) {
+    if (path.empty() || path == ".") return cwd;
+
+    FSNode* cur = (path[0] == '/') ? root.get() : cwd;
+    std::istringstream ss(path);
+    std::string seg;
+    while (std::getline(ss, seg, '/')) {
+        if (seg.empty() || seg == ".") continue;
+        if (seg == "..") {
+            if (cur->parent) cur = cur->parent;
+            continue;
+        }
+        cur = findChild(cur, seg);
+        if (!cur) return nullptr;
+    }
+    return cur;
+}
+
+bool FileSystem::resolveParent(const std::string& path, FSNode*& parent, std::string& name) {
+    if (path.empty()) return false;
+
+    size_t slash = path.find_last_of('/');
+    if (slash == std::string::npos) {
+        parent = cwd;
+        name = path;
+    } else if (slash == 0) {
+        parent = root.get();
+        name = path.substr(1);
+    } else {
+        parent = resolveNode(path.substr(0, slash));
+        name = path.substr(slash + 1);
+    }
+
+    if (!parent || parent->type != FSNodeType::DIRECTORY) return false;
+    if (name.empty() || name == "." || name == "..") return false;
+    return true;
+}
+
 std::string FileSystem::cwdPath() {
     // 由 cwd 沿 parent 回溯生成绝对路径。
     if (cwd == root.get()) return "/";
@@ -141,9 +179,24 @@ void FileSystem::pwd() {
     std::cout << cwdPath() << "\n";
 }
 
-void FileSystem::ls() {
-    std::cout << "目录: " << cwdPath() << "\n";
-    for (auto& c : cwd->children) {
+void FileSystem::ls(const std::string& path) {
+    FSNode* target = path.empty() ? cwd : resolveNode(path);
+    if (!target) {
+        std::cout << "错误: 路径 '" << path << "' 不存在\n";
+        return;
+    }
+    if (target->type != FSNodeType::DIRECTORY) {
+        std::cout << "错误: '" << path << "' 不是目录\n";
+        return;
+    }
+
+    std::cout << "目录: ";
+    FSNode* old = cwd;
+    cwd = target;
+    std::cout << cwdPath() << "\n";
+    cwd = old;
+
+    for (auto& c : target->children) {
         std::string type = (c->type == FSNodeType::DIRECTORY) ? "[DIR] " : "[FILE]";
         char buf[32];
         std::strftime(buf, sizeof(buf), "%m-%d %H:%M", std::localtime(&c->ctime));
@@ -152,13 +205,7 @@ void FileSystem::ls() {
 }
 
 bool FileSystem::cd(const std::string& path) {
-    // 支持根目录、父目录和当前目录下子目录三类路径。
-    if (path == "/") { cwd = root.get(); return true; }
-    if (path == "..") {
-        if (cwd->parent) cwd = cwd->parent;
-        return true;
-    }
-    FSNode* target = findChild(cwd, path);
+    FSNode* target = resolveNode(path);
     if (!target) { std::cout << "错误: 目录 '" << path << "' 不存在\n"; return false; }
     if (target->type != FSNodeType::DIRECTORY) { std::cout << "错误: '" << path << "' 不是目录\n"; return false; }
     cwd = target;
@@ -166,21 +213,33 @@ bool FileSystem::cd(const std::string& path) {
 }
 
 bool FileSystem::mkdir(const std::string& name) {
-    if (findChild(cwd, name)) { std::cout << "错误: '" << name << "' 已存在\n"; return false; }
-    cwd->children.push_back(std::make_shared<FSNode>(name, FSNodeType::DIRECTORY, cwd));
+    FSNode* parent = nullptr;
+    std::string leaf;
+    if (!resolveParent(name, parent, leaf)) {
+        std::cout << "错误: 路径 '" << name << "' 非法或父目录不存在\n";
+        return false;
+    }
+    if (findChild(parent, leaf)) { std::cout << "错误: '" << name << "' 已存在\n"; return false; }
+    parent->children.push_back(std::make_shared<FSNode>(leaf, FSNodeType::DIRECTORY, parent));
     std::cout << "目录 '" << name << "' 已创建\n";
     return true;
 }
 
 bool FileSystem::touch(const std::string& name) {
-    if (findChild(cwd, name)) { std::cout << "错误: '" << name << "' 已存在\n"; return false; }
-    cwd->children.push_back(std::make_shared<FSNode>(name, FSNodeType::FILE, cwd));
+    FSNode* parent = nullptr;
+    std::string leaf;
+    if (!resolveParent(name, parent, leaf)) {
+        std::cout << "错误: 路径 '" << name << "' 非法或父目录不存在\n";
+        return false;
+    }
+    if (findChild(parent, leaf)) { std::cout << "错误: '" << name << "' 已存在\n"; return false; }
+    parent->children.push_back(std::make_shared<FSNode>(leaf, FSNodeType::FILE, parent));
     std::cout << "文件 '" << name << "' 已创建\n";
     return true;
 }
 
 bool FileSystem::write(const std::string& name, const std::string& content) {
-    FSNode* node = findChild(cwd, name);
+    FSNode* node = resolveNode(name);
     if (!node) { std::cout << "错误: 文件 '" << name << "' 不存在\n"; return false; }
     if (node->type != FSNodeType::FILE) { std::cout << "错误: '" << name << "' 不是文件\n"; return false; }
     node->content = content;
@@ -189,7 +248,7 @@ bool FileSystem::write(const std::string& name, const std::string& content) {
 }
 
 bool FileSystem::read(const std::string& name) {
-    FSNode* node = findChild(cwd, name);
+    FSNode* node = resolveNode(name);
     if (!node) { std::cout << "错误: 文件 '" << name << "' 不存在\n"; return false; }
     if (node->type != FSNodeType::FILE) { std::cout << "错误: '" << name << "' 不是文件\n"; return false; }
     std::cout << node->content << "\n";
@@ -197,10 +256,17 @@ bool FileSystem::read(const std::string& name) {
 }
 
 bool FileSystem::rm(const std::string& name) {
-    // 直接从当前目录 children 删除目标节点（共享指针自动回收子树）。
-    auto& ch = cwd->children;
+    FSNode* parent = nullptr;
+    std::string leaf;
+    if (!resolveParent(name, parent, leaf)) {
+        std::cout << "错误: 路径 '" << name << "' 非法或父目录不存在\n";
+        return false;
+    }
+
+    // 直接从目标父目录 children 删除节点（共享指针自动回收子树）。
+    auto& ch = parent->children;
     auto it = std::find_if(ch.begin(), ch.end(),
-        [&](const std::shared_ptr<FSNode>& n){ return n->name == name; });
+        [&](const std::shared_ptr<FSNode>& n){ return n->name == leaf; });
     if (it == ch.end()) { std::cout << "错误: '" << name << "' 不存在\n"; return false; }
     ch.erase(it);
     std::cout << "'" << name << "' 已删除\n";

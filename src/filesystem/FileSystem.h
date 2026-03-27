@@ -11,7 +11,7 @@ public:
 
     // 与 Shell 命令一一对应的文件系统操作。
     void pwd();
-    void ls();
+    void ls(const std::string& path = "");
     std::string getCwd();
     bool cd(const std::string& path);
     bool mkdir(const std::string& name);
@@ -31,6 +31,10 @@ private:
 
     // 在目录下查找子节点。
     FSNode* findChild(FSNode* dir, const std::string& name);
+
+    // 解析路径到指定节点/父目录。
+    FSNode* resolveNode(const std::string& path);
+    bool resolveParent(const std::string& path, FSNode*& parent, std::string& name);
 
     // 获取当前目录绝对路径。
     std::string cwdPath();
