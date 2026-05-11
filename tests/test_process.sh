@@ -25,6 +25,17 @@ run
 ps
 exit"
 
+assert_contains "run 前自动为进程分配内存" "自动分配 128 单位" \
+"create init
+run
+exit"
+
+assert_contains "run 后进程自动拥有内存" "1" \
+"create init
+run
+memmap
+exit"
+
 assert_contains "block 阻塞进程" "已阻塞" \
 "create init
 run

@@ -1,7 +1,7 @@
 #include "ProcessManager.h"
-#include <limits>
 #include <iostream>
 #include <iomanip>
+#include <vector>
 
 // 无额外资源初始化，保持默认构造即可。
 ProcessManager::ProcessManager() {}
@@ -22,7 +22,7 @@ int ProcessManager::createProcess(const std::string& name, int priority) {
     // 新建进程直接进入 READY，并入队等待调度。
     PCB pcb{nextPid++, name, ProcessState::READY, priority, 0};
     table[pcb.pid] = pcb;
-    readyQueue.push_back(pcb.pid);
+    readyQueue.push(pcb.pid);
     std::cout << "进程已创建: [" << pcb.pid << "] " << name << "\n";
     return pcb.pid;
 }
@@ -58,27 +58,9 @@ bool ProcessManager::wakeProcess(int pid) {
     }
     // 唤醒后回到 READY，并重新进入就绪队列。
     it->second.state = ProcessState::READY;
-    readyQueue.push_back(pid);
+    readyQueue.push(pid);
     std::cout << "进程 [" << pid << "] 已唤醒，进入就绪队列\n";
     return true;
-}
-
-bool ProcessManager::setSchedulePolicy(const std::string& policyName) {
-    if (policyName == "rr") {
-        policy = SchedulePolicy::RR;
-    } else if (policyName == "priority") {
-        policy = SchedulePolicy::PRIORITY;
-    } else {
-        std::cout << "错误: 不支持的调度算法 '" << policyName
-                  << "'，可选 rr / priority\n";
-        return false;
-    }
-    std::cout << "调度算法已切换为 " << getSchedulePolicy() << "\n";
-    return true;
-}
-
-std::string ProcessManager::getSchedulePolicy() const {
-    return policy == SchedulePolicy::RR ? "rr" : "priority";
 }
 
 bool ProcessManager::isActive(int pid) const {
@@ -91,68 +73,47 @@ bool ProcessManager::isBlocked(int pid) const {
     return it != table.end() && it->second.state == ProcessState::BLOCKED;
 }
 
-int ProcessManager::selectNextReadyPid() {
-    if (policy == SchedulePolicy::RR) {
-        while (!readyQueue.empty()) {
-            int pid = readyQueue.front();
-            readyQueue.pop_front();
-            auto it = table.find(pid);
-            if (it == table.end()) continue;
-            if (it->second.state != ProcessState::READY) continue;
-            return pid;
-        }
-        return -1;
-    }
-
-    auto bestIt = readyQueue.end();
-    int bestPriority = std::numeric_limits<int>::min();
-    for (auto it = readyQueue.begin(); it != readyQueue.end(); ++it) {
-        auto pcbIt = table.find(*it);
-        if (pcbIt == table.end()) continue;
-        if (pcbIt->second.state != ProcessState::READY) continue;
-        if (pcbIt->second.priority > bestPriority) {
-            bestPriority = pcbIt->second.priority;
-            bestIt = it;
-        }
-    }
-    if (bestIt == readyQueue.end()) {
-        readyQueue.clear();
-        return -1;
-    }
-
-    int pid = *bestIt;
-    readyQueue.erase(bestIt);
-    return pid;
+void ProcessManager::tick() {
+    tick({});
 }
 
-void ProcessManager::tick() {
+void ProcessManager::tick(const std::function<bool(int)>& beforeRun) {
     // 当前运行进程消耗一个 tick
     if (runningPid != -1 && table.count(runningPid)) {
         auto& cur = table[runningPid];
         if (cur.state == ProcessState::RUNNING) {
             cur.cpu_time++;
             cur.state = ProcessState::READY;
-            readyQueue.push_back(runningPid);
+            readyQueue.push(runningPid);
         }
     }
+    // 记录本轮因前置检查失败而暂缓运行的进程，避免单次 tick 死循环。
+    std::vector<int> deferred;
 
-    int pid = selectNextReadyPid();
-    if (pid != -1) {
+    // 从就绪队列取下一个可运行进程（跳过无效/已终止/阻塞项）
+    while (!readyQueue.empty()) {
+        int pid = readyQueue.front(); readyQueue.pop();
+        if (!table.count(pid)) continue;
         auto& next = table[pid];
+        if (next.state == ProcessState::TERMINATED) continue;
+        if (next.state == ProcessState::BLOCKED) continue;
+        if (beforeRun && !beforeRun(pid)) {
+            deferred.push_back(pid);
+            continue;
+        }
         next.state = ProcessState::RUNNING;
         runningPid = pid;
-        std::cout << "调度(" << getSchedulePolicy() << "): 进程 ["
-                  << pid << "] " << next.name << " 获得 CPU\n";
+        for (int deferredPid : deferred) readyQueue.push(deferredPid);
+        std::cout << "调度: 进程 [" << pid << "] " << next.name << " 获得 CPU\n";
         return;
     }
-
+    for (int deferredPid : deferred) readyQueue.push(deferredPid);
     runningPid = -1;
     std::cout << "就绪队列为空，CPU 空闲\n";
 }
 
 void ProcessManager::listProcesses() {
     // 仅展示活跃进程，终止进程默认不显示。
-    std::cout << "当前调度算法: " << getSchedulePolicy() << "\n";
     std::cout << std::left
               << std::setw(6)  << "PID"
               << std::setw(16) << "名称"

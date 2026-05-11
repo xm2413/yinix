@@ -24,15 +24,14 @@ public:
     // 按 PID 批量释放（用于进程退出联动回收）。
     void releaseByPid(int pid);  // 进程退出时批量释放
 
+    // 检查指定进程是否已经拥有内存块。
+    bool hasAllocationForPid(int pid) const;
+
     // 打印当前内存布局。
     void printMap();
 
-    // 以固定页大小输出某进程的简化页表视图。
-    void printPageTable(int pid);
-
 private:
     int total;                   // 模拟总内存容量
-    int pageSize = 64;           // 简化分页展示使用的页大小
     std::list<MemBlock> blocks;  // 按地址有序的内存块链表
 
     // 合并相邻空闲块，减少外部碎片。

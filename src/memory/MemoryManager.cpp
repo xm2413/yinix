@@ -1,5 +1,4 @@
 #include "MemoryManager.h"
-#include <algorithm>
 #include <iostream>
 #include <iomanip>
 
@@ -58,6 +57,13 @@ void MemoryManager::releaseByPid(int pid) {
     if (any) merge();
 }
 
+bool MemoryManager::hasAllocationForPid(int pid) const {
+    for (const auto& b : blocks) {
+        if (!b.free && b.ownerPid == pid) return true;
+    }
+    return false;
+}
+
 void MemoryManager::merge() {
     // 链表天然保持地址顺序，线性合并相邻空闲块即可。
     auto it = blocks.begin();
@@ -82,38 +88,5 @@ void MemoryManager::printMap() {
                   << std::setw(8) << b.size
                   << std::setw(8) << (b.free ? "空闲" : "占用")
                   << (b.free ? "-" : std::to_string(b.ownerPid)) << "\n";
-    }
-}
-
-void MemoryManager::printPageTable(int pid) {
-    int vpn = 0;
-    bool found = false;
-
-    std::cout << "=== 进程 [" << pid << "] 页表 (页大小 " << pageSize << ") ===\n";
-    std::cout << std::left
-              << std::setw(8)  << "页号"
-              << std::setw(10) << "物理帧"
-              << std::setw(10) << "帧起址"
-              << "有效字节\n"
-              << std::string(42, '-') << "\n";
-
-    for (const auto& b : blocks) {
-        if (b.free || b.ownerPid != pid) continue;
-        found = true;
-        int covered = 0;
-        int pages = (b.size + pageSize - 1) / pageSize;
-        for (int i = 0; i < pages; ++i) {
-            int frameStart = b.start + i * pageSize;
-            int usedBytes = std::min(pageSize, b.size - covered);
-            std::cout << std::setw(8)  << vpn++
-                      << std::setw(10) << (frameStart / pageSize)
-                      << std::setw(10) << frameStart
-                      << usedBytes << "\n";
-            covered += usedBytes;
-        }
-    }
-
-    if (!found) {
-        std::cout << "该进程当前没有可展示的页表项\n";
     }
 }
